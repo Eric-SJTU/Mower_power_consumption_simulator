@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import math
 """
 Solar Panel Analyzer
 Auto-loads CSV if exists, converts GRIB if needed, shows energy graphs.
@@ -75,6 +76,31 @@ def find_grib_files():
     for ext in grib_extensions:
         grib_files.extend(glob.glob(ext))
     return sorted(grib_files)
+
+
+# Engineering assumptions using a representative N-type TOPCon temperature coefficient.
+# These are NOT confirmed Pixie panel specifications.
+PV_GAMMA_PER_C = -0.0029     # -0.29%/degC, assumed N-type TOPCon reference coefficient
+PV_NMOT_C = 45.0           # assumed nominal module operating temperature
+PV_AMBIENT_C = 25.0        # assumed ambient temperature, constant for all hours
+
+
+def pvwatts_hourly_energy(irradiance_wh_m2, rated_power_w, settings=None):
+    """Hourly panel-side DC energy using a simplified NREL PVWatts model.
+
+    Input irradiation must represent one-hour intervals (Wh/m2); its numeric
+    value equals average irradiance (W/m2) for that hour. Assumes the panel
+    is approximately horizontal and GRIB ssrd is suitable for its irradiance.
+    Tcell is estimated from a constant ambient temperature and assumed NMOT.
+    Formula reference: Dobos, NREL/TP-6A20-62641 (2014).
+    """
+    g = max(0.0, float(irradiance_wh_m2))
+    p0 = max(0.0, float(rated_power_w))
+    if not (math.isfinite(g) and math.isfinite(p0)):
+        raise ValueError('Non-finite solar model input')
+    t_cell = PV_AMBIENT_C + (g / 800.0) * (PV_NMOT_C - 20.0)
+    correction = max(0.0, 1.0 + PV_GAMMA_PER_C * (t_cell - 25.0))
+    return p0 * g / 1000.0 * correction
 
 
 def convert_grib_to_csv(grib_path, csv_path=None):
@@ -455,6 +481,12 @@ HTML_TEMPLATE = '''
                 <div class="param-group">
                     <label>Rated Power (W)</label>
                     <input type="number" id="ratedPower" value="15" min="1" max="500" step="1" />
+                </div>
+                <div style="font-size:11px; color:#555; margin-bottom:0.7rem;">
+                    PVWatts temperature correction is applied automatically.
+                    Assumptions: γ = -0.29%/°C, NMOT = 45°C, ambient = 25°C (constant).
+                    Tcell = Tambient + G/800 × (NMOT − 20).
+                    These values are illustrative, not verified Pixie specifications.
                 </div>
                 <div class="param-group" style="background: #f0f0f0; padding: 0.6rem; border-radius: 4px; font-size: 11px;">
                     <strong>Calculated Efficiency:</strong>
@@ -1800,6 +1832,7 @@ def get_data():
         payload = request.get_json()
         panel_area = payload['panelArea']
         panel_eff = payload['panelEff']
+        rated_power = float(panel_area) * float(panel_eff) * 1000.0
         efficiency_percent = payload.get('efficiency', '?')
         mower = payload.get('mower', {})
         power_eff = float(mower.get('powerEff', 90)) / 100.0  # charging losses, see simulate_mower
@@ -1866,7 +1899,7 @@ def get_data():
                 current_date = dt.date()
             
             # Harvested energy this hour (at the panel, before charging losses)
-            energy_wh = irradiance * panel_area * panel_eff
+            energy_wh = pvwatts_hourly_energy(irradiance, rated_power)
             
             # Delta is the energy generated this hour (not cumulative difference)
             delta_wh = energy_wh
@@ -1969,6 +2002,7 @@ def simulate_mower():
         
         panel_area = payload['panelArea']
         panel_eff = payload['panelEff']
+        rated_power = float(panel_area) * float(panel_eff) * 1000.0
         mower = payload['mower']
         
         mow_area_target = float(mower['mowArea'])
@@ -2053,7 +2087,7 @@ def simulate_mower():
             dt = df.loc[i, 'datetime']
             irradiance = df.loc[i, 'irradiance_wh_m2']
             hour_of_day = dt.hour
-            solar_wh = irradiance * panel_area * panel_eff
+            solar_wh = pvwatts_hourly_energy(irradiance, rated_power)
             # Power Efficiency: losses in the power electronics.
             # - Charging: only a share (power_eff) of generated solar energy is actually stored.
             # - Cutting/Traveling: the motor driver draws more from the battery than the

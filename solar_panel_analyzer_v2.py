@@ -552,13 +552,14 @@ HTML_TEMPLATE = '''
                     <div style="font-size: 10px; color: #888; margin-top: 0.25rem;">% of mowing time spent in shade — no solar charging during that share of the time while mowing</div>
                 </div>
                 <div class="param-group">
-                    <label>Average Solar Spot Distance (m)</label>
-                    <input type="number" id="travelDistance" value="5" min="0" step="1" />
-                    <div style="font-size: 10px; color: #888; margin-top: 0.25rem;">Distance traveled every time the mower starts mowing or stops mowing (searching for sun, repositioning, etc.) — an absolute distance, independent of cutting width</div>
+                    <label>Mowing Distance Between Turns (m)</label>
+                    <input type="number" id="turnDistance" value="10" min="0" step="0.1" />
+                    <div style="font-size: 10px; color: #888; margin-top: 0.25rem;">Distance mowed between turns; set to 0 to disable turn overhead</div>
                 </div>
                 <div class="param-group">
-                    <label>Power Consumption at Travel (W)</label>
-                    <input type="number" id="travelPower" value="20" min="0" step="0.1" />
+                    <label>Time per Turn (s)</label>
+                    <input type="number" id="turnTime" value="5" min="0" step="0.1" />
+                    <div style="font-size: 10px; color: #888; margin-top: 0.25rem;">Turning adds time without cutting area and uses the cutting-power draw</div>
                 </div>
             </div>
 
@@ -643,8 +644,6 @@ HTML_TEMPLATE = '''
                                 <th class="number">Base Target (m²)</th>
                                 <th class="number">Debt Before (m²)</th>
                                 <th class="number">Debt After (m²)</th>
-                                <th class="number">Travel Events</th>
-                                <th class="number">Travel Distance (m)</th>
                                 <th>Notes</th>
                             </tr>
                         </thead>
@@ -698,12 +697,9 @@ HTML_TEMPLATE = '''
                             <th class="number">Stored<br/>After Power Eff. (Wh)</th>
                             <th class="number">Effective<br/>Cutting Draw (W)</th>
                             <th class="number">Mowing<br/>(fraction of hour)</th>
+                            <th class="number">Turning<br/>(fraction of hour)</th>
                             <th class="number">Area Cut<br/>This Hour (m²)</th>
                             <th class="number">Area in<br/>48h Cycle (m²)</th>
-                            <th class="number">Effective<br/>Travel Draw (W)</th>
-                            <th class="number">Traveling<br/>(fraction of hour)</th>
-                            <th class="number">Travel Distance<br/>This Hour (m)</th>
-                            <th class="number">Travel Distance<br/>in 48h Cycle (m)</th>
                             <th class="number">Cycle<br/>#</th>
                             <th class="number">SoC Before<br/>(%)</th>
                             <th class="number">SoC After<br/>(%)</th>
@@ -761,8 +757,8 @@ function getMowerParams() {
         socMin: parseFloat(document.getElementById('socMin').value),
         powerEff: parseFloat(document.getElementById('powerEff').value),
         shadePct: parseFloat(document.getElementById('shadePct').value),
-        travelDistance: parseFloat(document.getElementById('travelDistance').value),
-        travelPower: parseFloat(document.getElementById('travelPower').value)
+        turnDistance: parseFloat(document.getElementById('turnDistance').value),
+        turnTime: parseFloat(document.getElementById('turnTime').value)
     };
 }
 
@@ -779,8 +775,8 @@ function applyMowerParams(m) {
     document.getElementById('socMin').value = m.socMin;
     document.getElementById('powerEff').value = (m.powerEff !== undefined ? m.powerEff : 90);
     document.getElementById('shadePct').value = (m.shadePct !== undefined ? m.shadePct : 30);
-    document.getElementById('travelDistance').value = (m.travelDistance !== undefined ? m.travelDistance : 5);
-    document.getElementById('travelPower').value = (m.travelPower !== undefined ? m.travelPower : 20);
+    document.getElementById('turnDistance').value = (m.turnDistance !== undefined ? m.turnDistance : 10);
+    document.getElementById('turnTime').value = (m.turnTime !== undefined ? m.turnTime : 5);
     updateCuttingWidth();
 }
 
@@ -1428,7 +1424,7 @@ function drawMowerChart(result) {
                     order: 2
                 },
                 {
-                    label: 'Mowing (1) / Charging (0)',
+                    label: 'Mowing / Turning (1) / Charging (0)',
                     data: result.mowing,
                     borderColor: 'rgba(255, 140, 0, 1)',
                     backgroundColor: 'rgba(255, 140, 0, 0.15)',
@@ -1438,18 +1434,6 @@ function drawMowerChart(result) {
                     pointRadius: 0,
                     yAxisID: 'y1',
                     order: 3
-                },
-                {
-                    label: 'Traveling (fraction of hour)',
-                    data: result.hourly.map(h => h.traveling_fraction),
-                    borderColor: 'rgba(156, 39, 176, 1)',
-                    backgroundColor: 'rgba(156, 39, 176, 0.15)',
-                    borderWidth: 1.5,
-                    stepped: true,
-                    fill: true,
-                    pointRadius: 0,
-                    yAxisID: 'y1',
-                    order: 4
                 },
             ]
         },
@@ -1622,8 +1606,6 @@ function updateMowerStats(result) {
             <td class="number">${c.base_target}</td>
             <td class="number">${c.debt_before}</td>
             <td class="number">${c.debt_after}</td>
-            <td class="number">${c.travel_events}</td>
-            <td class="number">${c.travel_distance_total}</td>
             <td>${notes}</td>
         `;
         breakdown.appendChild(row);
@@ -1644,12 +1626,9 @@ function updateMowerStats(result) {
             <td class="number"><strong>${h.stored_solar_wh.toFixed(2)}</strong></td>
             <td class="number">${h.effective_cutting_draw.toFixed(2)}</td>
             <td class="number">${h.mowing_fraction.toFixed(3)}</td>
+            <td class="number">${h.turning_fraction.toFixed(3)}</td>
             <td class="number">${h.area_cut_this_hour.toFixed(2)}</td>
             <td class="number">${h.area_in_cycle.toFixed(2)}</td>
-            <td class="number">${h.effective_travel_draw.toFixed(2)}</td>
-            <td class="number">${h.traveling_fraction.toFixed(3)}</td>
-            <td class="number">${h.travel_distance_this_hour.toFixed(2)}</td>
-            <td class="number">${h.travel_distance_in_cycle.toFixed(2)}</td>
             <td class="number">${h.cycle_number}</td>
             <td class="number">${h.soc_before_pct.toFixed(2)}</td>
             <td class="number">${h.soc_after_pct.toFixed(2)}</td>
@@ -1873,8 +1852,8 @@ def get_data():
             print(f"  SoC Min:             {mower.get('socMin')} %")
             print(f"  Power Efficiency:    {mower.get('powerEff')} %")
             print(f"  Shade Percentage:    {mower.get('shadePct')} %")
-            print(f"  Traveling Distance:  {mower.get('travelDistance')} m per 48h cycle")
-            print(f"  Travel Power:        {mower.get('travelPower')} W")
+            print(f"  Distance between turns: {mower.get('turnDistance', 10)} m")
+            print(f"  Time per turn:          {mower.get('turnTime', 5)} s")
         print("="*60 + "\n")
         
         labels = []
@@ -1958,32 +1937,24 @@ def simulate_mower():
     - Simulation starts at midnight (first row) with SoC = SoC Max.
     - Operation only ever happens 08:00-19:59 (stops at 20:00, too dark).
     - Target: mow_area_target m² must be cut within every rolling 48h cycle.
-    - Travel is a fixed, recurring leg of travel_event_distance meters
-      (converted to a travel_event_time duration via average speed), driven
-      EVERY time the mower transitions into mowing (coming from idle/
-      charging) AND every time it stops mowing — whether because the area
-      target for the cycle was just reached, or because it hit SoC Min.
-      Pattern: travel -> mow -> travel -> charge -> travel -> mow -> ...,
-      repeated as many times as needed within a 48h cycle.
+    - The mower charges in place. If SoC reaches its minimum while mowing,
+      it waits at standby power until SoC Max, then resumes mowing.
+    - After each configured distance of productive mowing, the mower spends
+      the configured time turning. Turning adds no cut area but uses the same
+      battery draw and shade assumptions as mowing.
     - While mowing: battery drains by (effective cutting draw - available
       solar) net. Shade Percentage reduces the solar available while mowing
       (that % of the mowing time gets zero solar, as if fully shaded);
       the rest of the time (not spent in shade) behaves as plain sunlight.
-    - While traveling: no shade is assumed (the mower is explicitly looking
-      for open sun / repositioning), and it draws Travel Power instead of
-      Cutting Power. A travel leg always runs to completion once started,
-      even if SoC dips below SoC Min in the process (clamped at 0, never
-      aborted mid-leg).
     - While charging/idle: all solar power goes into the battery. The mower
-      waits until SoC reaches SoC Max again before heading out (via another
-      travel leg) to resume mowing, if the cycle's area target isn't met yet.
+      waits until SoC reaches SoC Max again before resuming mowing, if the
+      cycle's area target isn't met yet.
     - A cycle's mowing is marked failed if mow_area_target isn't reached
-      within the 48h window. Travel has no target/success notion of its own
-      — it's reported per cycle as a total distance and number of events.
+      within the 48h window.
     - Power Efficiency (power_eff) models conversion losses: only a
-      fraction of generated solar energy is actually stored, and cutting/
-      traveling draw more from the battery than their nominal power to
-      compensate for drivetrain losses. Standby power is left unaffected.
+      fraction of generated solar energy is actually stored, and cutting
+      draws more from the battery than its nominal power to compensate for
+      drivetrain losses. Standby power is left unaffected.
     """
     try:
         payload = request.get_json()
@@ -2017,22 +1988,17 @@ def simulate_mower():
         power_eff = power_eff_pct / 100.0  # e.g. 0.90 — losses in charging electronics/motor driver
         shade_pct = float(mower.get('shadePct', 30))
         shade_fraction = shade_pct / 100.0  # share of mowing time with zero solar (fully shaded)
-        travel_event_distance = float(mower.get('travelDistance', 5))  # absolute meters, PER EVENT
-        travel_power = float(mower.get('travelPower', 0))
+        turn_distance_m = float(mower.get('turnDistance', 10))
+        turn_time_s = float(mower.get('turnTime', 5))
+        if turn_distance_m < 0 or turn_time_s < 0:
+            return {'error': 'Turn distance and turn time must be non-negative'}
+        turn_overhead_enabled = turn_distance_m > 0 and turn_time_s > 0
         
         soc_max_wh = battery_capacity * (soc_max_pct / 100.0)
         soc_min_wh = battery_capacity * (soc_min_pct / 100.0)
         
         # m²/s -> m²/hour while actively mowing a full hour
         area_rate_per_hour = mow_speed * cutting_width * 3600.0
-        
-        # Traveling distance is a fixed, absolute distance (m) the mower drives EVERY
-        # time it starts mowing (coming from idle/charging) AND every time it stops
-        # mowing (whether because the area target was reached or because it hit
-        # SoC Min) — not a one-off per-cycle budget. Converted to a time duration
-        # via the mower's average speed.
-        travel_event_time = (travel_event_distance / (mow_speed * 3600.0)) if mow_speed > 0 else 0.0
-        effective_travel_draw = (travel_power / power_eff) if power_eff > 0 else travel_power
         
         n = len(df)
         
@@ -2049,23 +2015,19 @@ def simulate_mower():
         print(f"SoC min:             {soc_min_wh:.2f} Wh ({soc_min_pct}%)")
         print(f"Cutting power:       {cutting_power} W")
         print(f"Standby power:       {standby_power} W")
-        print(f"Power efficiency:    {power_eff_pct}% (charging + cutting/travel draw; standby unaffected)")
+        print(f"Power efficiency:    {power_eff_pct}% (charging + cutting draw; standby unaffected)")
         print(f"Shade percentage:    {shade_pct}% (of mowing time, zero solar)")
-        print(f"Travel distance:     {travel_event_distance:.2f} m per event (every mow start/stop)")
-        print(f"Travel time/event:   {travel_event_time:.3f} h")
-        print(f"Travel power:        {travel_power} W")
+        print(f"Turn pattern:        every {turn_distance_m:.2f} m, {turn_time_s:.2f} s per turn")
         print("-"*60)
         
         soc = soc_max_wh  # start at midnight with SoC max
-        state = 'idle'  # 'mow' | 'travel' | 'idle'
-        travel_after = None  # 'mow' | 'idle' — what to switch to once the current travel event finishes
-        travel_remaining = 0.0  # hours left in the current travel event
+        state = 'idle'  # 'mow' | 'idle'
+        turn_remaining_h = 0.0
+        distance_until_turn_m = turn_distance_m if turn_overhead_enabled else float('inf')
         
         cycle_length_hours = 48
         cycle_start_idx = 0
         area_in_cycle = 0.0
-        travel_distance_in_cycle = 0.0
-        travel_events_in_cycle = 0
         
         # Debt catch-up: if a cycle falls short of its target, the shortfall carries
         # over as extra area owed on top of the base target for the NEXT cycle —
@@ -2090,7 +2052,7 @@ def simulate_mower():
             solar_wh = pvwatts_hourly_energy(irradiance, rated_power)
             # Power Efficiency: losses in the power electronics.
             # - Charging: only a share (power_eff) of generated solar energy is actually stored.
-            # - Cutting/Traveling: the motor driver draws more from the battery than the
+            # - Cutting/Turning: the motor driver draws more from the battery than the
             #   nominal power to deliver it, so the actual battery draw is power / power_eff.
             # Standby is left unaffected (per Sebastian's request).
             stored_solar_wh = solar_wh * power_eff
@@ -2112,18 +2074,13 @@ def simulate_mower():
                     'debt_before': round(cycle_debt_before, 2),
                     'debt_after': round(shortfall, 2),
                     'success': bool(success),
-                    'travel_distance_total': round(travel_distance_in_cycle, 2),
-                    'travel_events': travel_events_in_cycle,
                     'incomplete': False
                 })
                 print(f"Cycle {len(cycles)}: {area_in_cycle:.1f} / {cycle_target:.1f} m² "
                       f"(base {mow_area_target} + debt {cycle_debt_before:.1f}) "
-                      f"{'✓ OK' if success else '✗ FAILED'} — new debt: {shortfall:.1f} m² | "
-                      f"travel: {travel_events_in_cycle} event(s), {travel_distance_in_cycle:.1f} m total")
+                      f"{'✓ OK' if success else '✗ FAILED'} — new debt: {shortfall:.1f} m²")
                 cycle_start_idx = i
                 area_in_cycle = 0.0
-                travel_distance_in_cycle = 0.0
-                travel_events_in_cycle = 0
                 outstanding_debt = shortfall
                 cycle_debt_before = outstanding_debt
                 cycle_target = mow_area_target + outstanding_debt
@@ -2134,13 +2091,13 @@ def simulate_mower():
             # --- Sub-hour simulation ---
             # Rather than treating the whole hour as one atomic block (which lets
             # SoC overshoot past SoC Min/Max before the next hourly check), split
-            # the hour into segments: mow/travel/charge until the exact moment SoC
-            # hits its limit, or the area/travel target is met, then switch state
+            # the hour into segments: mow/turn/charge until the exact moment SoC
+            # hits its limit or the area target is met, then switch state
             # and continue simulating the REST of the same hour in the new state.
             EPS = 1e-9
             remaining_hour = 1.0
             mowing_time_this_hour = 0.0
-            traveling_time_this_hour = 0.0
+            turning_time_this_hour = 0.0
             soc_before_hour = soc
             
             if not in_work_window:
@@ -2150,22 +2107,28 @@ def simulate_mower():
                 soc += rate_net * remaining_hour
                 soc = max(0.0, min(soc, soc_max_wh))
             else:
-                safety_counter = 0
-                while remaining_hour > EPS and safety_counter < 60:
-                    safety_counter += 1
+                while remaining_hour > EPS:
                     area_left = cycle_target - area_in_cycle
                     
                     if state == 'mow':
-                        # Mowing stops — for EITHER reason — and is always followed by
-                        # a travel leg (heading back to idle/charging): area target
-                        # reached (cycle's mowing job is done) OR SoC Min hit (forced
-                        # stop, needs to find sun/charging).
                         if area_left <= EPS or soc <= soc_min_wh + EPS:
-                            state = 'travel'
-                            travel_after = 'idle'
-                            travel_remaining = travel_event_time
-                            if travel_event_time > EPS:
-                                travel_events_in_cycle += 1
+                            state = 'idle'
+                            continue
+
+                        if turn_remaining_h > EPS:
+                            rate_net = stored_solar_wh * (1.0 - shade_fraction) - effective_cutting_draw
+                            if rate_net < 0:
+                                time_to_min = (soc - soc_min_wh) / (-rate_net)
+                            else:
+                                time_to_min = float('inf')
+                            t = min(remaining_hour, turn_remaining_h, time_to_min)
+                            t = max(t, 0.0)
+
+                            soc += rate_net * t
+                            soc = max(0.0, min(soc, soc_max_wh))
+                            turn_remaining_h -= t
+                            turning_time_this_hour += t
+                            remaining_hour -= t
                             continue
                         
                         # Shade Percentage: that share of the mowing time gets zero
@@ -2177,59 +2140,38 @@ def simulate_mower():
                         else:
                             time_to_min = float('inf')
                         
-                        t = min(remaining_hour, time_to_area_target, time_to_min)
+                        time_to_turn = (
+                            distance_until_turn_m / (mow_speed * 3600.0)
+                            if turn_overhead_enabled else float('inf')
+                        )
+                        t = min(remaining_hour, time_to_area_target, time_to_min, time_to_turn)
                         t = max(t, 0.0)
                         
                         soc += rate_net * t
                         soc = max(0.0, min(soc, soc_max_wh))
                         area_in_cycle += area_rate_per_hour * t
                         mowing_time_this_hour += t
+                        if turn_overhead_enabled:
+                            distance_until_turn_m -= mow_speed * 3600.0 * t
                         remaining_hour -= t
+
+                        if turn_overhead_enabled and distance_until_turn_m <= EPS:
+                            distance_until_turn_m = turn_distance_m
+                            turn_remaining_h = turn_time_s / 3600.0
                         
                         if remaining_hour > EPS:
-                            continue  # hit SoC min or area target mid-hour — re-loop to switch to travel
-                    
-                    elif state == 'travel':
-                        if travel_remaining <= EPS:
-                            state = travel_after
-                            travel_after = None
-                            continue
-                        
-                        # No shade assumed while traveling — the mower is explicitly
-                        # looking for open sun / repositioning, not mowing under trees.
-                        # This is a fixed, mandatory leg: it runs to completion even if
-                        # SoC dips below SoC Min (clamped at 0, never aborted mid-way).
-                        rate_net = stored_solar_wh - effective_travel_draw
-                        
-                        t = min(remaining_hour, travel_remaining)
-                        t = max(t, 0.0)
-                        
-                        soc += rate_net * t
-                        soc = max(0.0, min(soc, soc_max_wh))
-                        travel_remaining -= t
-                        travel_distance_in_cycle += t * mow_speed * 3600.0
-                        traveling_time_this_hour += t
-                        remaining_hour -= t
-                        
-                        if remaining_hour > EPS:
-                            continue  # travel leg finished mid-hour — re-loop to switch state
+                            continue  # Re-check SoC, area target, or the next turn.
                     
                     else:  # idle / charging
                         if area_left <= EPS:
-                            # Nothing left to mow this cycle — just charge for the rest
-                            # of the hour (no more travel needed until the next cycle).
+                            # Nothing left to mow this cycle — charge for the rest of the hour.
                             rate_net = stored_solar_wh - standby_power
                             soc += rate_net * remaining_hour
                             soc = max(0.0, min(soc, soc_max_wh))
                             remaining_hour = 0.0
                             continue
                         if soc >= soc_max_wh - EPS:
-                            # Ready to mow again — travel out to the lawn first.
-                            state = 'travel'
-                            travel_after = 'mow'
-                            travel_remaining = travel_event_time
-                            if travel_event_time > EPS:
-                                travel_events_in_cycle += 1
+                            state = 'mow'
                             continue
                         
                         rate_net = stored_solar_wh - standby_power
@@ -2246,32 +2188,28 @@ def simulate_mower():
                         remaining_hour -= t
                         
                         if remaining_hour > EPS:
-                            continue  # reached SoC max mid-hour — re-loop to start a travel-to-mow leg
+                            continue
             
             labels.append(dt.strftime('%Y-%m-%d %H:%M'))
             soc_percent_arr.append(round((soc / battery_capacity) * 100, 2))
-            # Fraction of this hour spent mowing (0.0–1.0) — more precise than a pure 0/1 flag
-            mowing_arr.append(round(mowing_time_this_hour, 3))
+            # Operating time includes both productive mowing and turning.
+            mowing_arr.append(round(mowing_time_this_hour + turning_time_this_hour, 3))
             
             area_cut_this_hour = area_rate_per_hour * mowing_time_this_hour
-            travel_distance_this_hour = traveling_time_this_hour * mow_speed * 3600.0
             hourly_details.append({
                 'datetime': dt.strftime('%Y-%m-%d %H:%M'),
                 'irradiance': round(float(irradiance), 2),
                 'solar_wh': round(solar_wh, 2),
                 'stored_solar_wh': round(stored_solar_wh, 2),
                 'effective_cutting_draw': round(effective_cutting_draw, 2),
-                'effective_travel_draw': round(effective_travel_draw, 2),
                 'mowing_fraction': round(mowing_time_this_hour, 3),
-                'traveling_fraction': round(traveling_time_this_hour, 3),
-                'travel_distance_this_hour': round(travel_distance_this_hour, 2),
+                'turning_fraction': round(turning_time_this_hour, 3),
                 'soc_before_pct': round((soc_before_hour / battery_capacity) * 100, 2),
                 'soc_after_pct': round((soc / battery_capacity) * 100, 2),
                 'net_change_wh': round(soc - soc_before_hour, 2),
                 'area_cut_this_hour': round(area_cut_this_hour, 2),
                 'area_in_cycle': round(area_in_cycle, 2),
                 'cycle_target': round(cycle_target, 2),
-                'travel_distance_in_cycle': round(travel_distance_in_cycle, 2),
                 'cycle_number': len(cycles) + 1
             })
         
@@ -2287,15 +2225,12 @@ def simulate_mower():
             'debt_before': round(cycle_debt_before, 2),
             'debt_after': round(final_shortfall, 2),
             'success': bool(final_success),
-            'travel_distance_total': round(travel_distance_in_cycle, 2),
-            'travel_events': travel_events_in_cycle,
             'incomplete': (n - cycle_start_idx) < cycle_length_hours
         })
         print(f"Cycle {len(cycles)}: {area_in_cycle:.1f} / {cycle_target:.1f} m² "
               f"(base {mow_area_target} + debt {cycle_debt_before:.1f}) "
               f"{'✓ OK' if final_success else '✗ FAILED'}"
-              f"{' (incomplete period)' if cycles[-1]['incomplete'] else ''} | "
-              f"travel: {travel_events_in_cycle} event(s), {travel_distance_in_cycle:.1f} m total")
+              f"{' (incomplete period)' if cycles[-1]['incomplete'] else ''}")
         
         total_cycles = len(cycles)
         failed_cycles = sum(1 for c in cycles if not c['success'])

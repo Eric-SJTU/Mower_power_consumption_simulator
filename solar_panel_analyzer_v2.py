@@ -1390,8 +1390,8 @@ function drawMowerChart(result) {
             labels: labels,
             datasets: [
                 {
-                    label: 'SoC (%)',
-                    data: result.soc_percent,
+                    label: 'SoC at hour start (%)',
+                    data: result.hourly.map(h => h.soc_before_pct),
                     borderColor: 'rgba(33, 150, 243, 1)',
                     backgroundColor: 'rgba(33, 150, 243, 0.08)',
                     borderWidth: 2.5,

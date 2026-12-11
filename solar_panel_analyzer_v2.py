@@ -499,7 +499,7 @@ HTML_TEMPLATE = '''
                 <div style="font-weight: 600; margin-bottom: 1rem;">🤖 Robotic Mower</div>
                 <div class="param-group" style="display: flex; align-items: center; gap: 0.5rem;">
                     <input type="checkbox" id="useAllMonths" style="width: auto;" />
-                    <label style="margin: 0; font-size: 12px;">Combine all available months (continuous cycles/debt)</label>
+                    <label style="margin: 0; font-size: 12px;">Combine all available months (continuous cycles and cumulative missed area)</label>
                 </div>
                 <button onclick="simulateMower()" style="margin-bottom: 1rem;">▶️ Simulate Mower</button>
                 <div class="param-group">
@@ -616,7 +616,7 @@ HTML_TEMPLATE = '''
             </div>
 
             <div class="chart-container" id="debtChartContainer" style="display: none; margin-top: 1.5rem;">
-                <div style="font-size: 16px; font-weight: 600; margin-bottom: 1rem;">📉 Debt Over Time</div>
+                <div style="font-size: 16px; font-weight: 600; margin-bottom: 1rem;">📉 Cumulative Area Missed</div>
                 <div style="display: flex; align-items: stretch; border: 1px solid #eee; border-radius: 4px; overflow: hidden;">
                     <canvas id="debtChartAxis" style="flex-shrink: 0; border-right: 1px solid #eee;"></canvas>
                     <div id="debtChartScrollWrapper" style="flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden;">
@@ -633,6 +633,7 @@ HTML_TEMPLATE = '''
                 <div>Total 48h cycles: <strong id="totalCycles">-</strong></div>
                 <div>✓ Successful: <strong id="successCycles" style="color: #2e7d32;">-</strong></div>
                 <div>✗ Failed: <strong id="failedCycles" style="color: #c62828;">-</strong></div>
+                <div>Total area missed in simulated period: <strong id="totalMissedArea">-</strong> m²</div>
                 <div style="margin-top: 0.5rem; border-top: 1px solid #ddd; padding-top: 0.5rem; max-height: 300px; overflow-y: auto; overflow-x: auto;">
                     <table id="cycleResultsTable" style="width: auto; font-size: 11px;">
                         <thead>
@@ -641,9 +642,8 @@ HTML_TEMPLATE = '''
                                 <th>Result</th>
                                 <th class="number">Area Cut (m²)</th>
                                 <th class="number">Target (m²)</th>
-                                <th class="number">Base Target (m²)</th>
-                                <th class="number">Debt Before (m²)</th>
-                                <th class="number">Debt After (m²)</th>
+                                <th class="number">Total Missed Before (m²)</th>
+                                <th class="number">Total Missed After (m²)</th>
                                 <th>Notes</th>
                             </tr>
                         </thead>
@@ -659,7 +659,7 @@ HTML_TEMPLATE = '''
                     <div style="font-size: 16px; font-weight: 600; margin-bottom: 1rem;">
                         📅 Calendar
                         <span style="font-weight: 400; font-size: 12px; color: #999;">
-                            (green = cycle OK, pink = cycle failed; on pink days only — top-right badge = failed/total cycles so far, bottom-left badge = debt remaining after this cycle, m²)
+                            (green = cycle OK, pink = cycle failed; top-right badge = failed/total cycles so far, bottom-left badge = cumulative area missed after this cycle when nonzero, m²)
                         </span>
                     </div>
                     <div id="calendarMonths"></div>
@@ -1313,7 +1313,7 @@ function drawDebtChart(result) {
             labels: labels,
             datasets: [
                 {
-                    label: 'Debt (m²)',
+                    label: 'Cumulative area missed (m²)',
                     data: result.debt,
                     borderColor: 'rgba(211, 47, 47, 1)',
                     backgroundColor: 'rgba(211, 47, 47, 0.12)',
@@ -1349,7 +1349,7 @@ function drawDebtChart(result) {
                     min: 0,
                     suggestedMax: Math.max(10, ...result.debt) * 1.15,
                     display: false,
-                    title: { display: true, text: 'Debt (m²)' },
+                    title: { display: true, text: 'Cumulative area missed (m²)' },
                     ticks: { font: { size: 11 } }
                 }
             }
@@ -1572,7 +1572,7 @@ function drawCalendar(result) {
                     const debtBadge = document.createElement('div');
                     debtBadge.className = 'debt-badge';
                     debtBadge.textContent = Math.round(cycle.debt_after);
-                    debtBadge.title = `Debt remaining after this cycle: ${cycle.debt_after} m²`;
+                    debtBadge.title = `Cumulative area missed after this cycle: ${cycle.debt_after} m²`;
                     cell.appendChild(debtBadge);
                 }
             }
@@ -1589,6 +1589,7 @@ function updateMowerStats(result) {
     document.getElementById('totalCycles').textContent = result.stats.total_cycles;
     document.getElementById('successCycles').textContent = result.stats.success_cycles;
     document.getElementById('failedCycles').textContent = result.stats.failed_cycles;
+    document.getElementById('totalMissedArea').textContent = result.stats.cumulative_shortfall_m2.toFixed(2);
 
     const breakdown = document.getElementById('cycleBreakdown');
     breakdown.innerHTML = '';
@@ -1603,7 +1604,6 @@ function updateMowerStats(result) {
             <td>${icon}</td>
             <td class="number">${c.area_cut}</td>
             <td class="number">${c.target}</td>
-            <td class="number">${c.base_target}</td>
             <td class="number">${c.debt_before}</td>
             <td class="number">${c.debt_after}</td>
             <td>${notes}</td>
@@ -2029,17 +2029,13 @@ def simulate_mower():
         cycle_start_idx = 0
         area_in_cycle = 0.0
         
-        # Debt catch-up: if a cycle falls short of its target, the shortfall carries
-        # over as extra area owed on top of the base target for the NEXT cycle —
-        # unbounded, so it can keep stacking across several bad cycles in a row.
-        outstanding_debt = 0.0
-        cycle_target = mow_area_target + outstanding_debt
-        cycle_debt_before = outstanding_debt
+        cumulative_shortfall_m2 = 0.0
+        cycle_target = mow_area_target
         
         labels = []
         soc_percent_arr = []
         mowing_arr = []
-        debt_arr = []  # outstanding debt (m²) owed entering the cycle each hour belongs to
+        debt_arr = []  # cumulative missed area from completed cycles
         cycle_boundary_arr = []  # 1 at the first hour of each new 48h cycle, else 0 — used to draw cycle-start markers
         hourly_details = []
         
@@ -2063,30 +2059,30 @@ def simulate_mower():
             # Close out a finished 48h cycle
             hours_since_cycle_start = i - cycle_start_idx
             if hours_since_cycle_start >= cycle_length_hours:
-                shortfall = max(0.0, cycle_target - area_in_cycle)
-                success = shortfall <= 1e-9
+                cycle_shortfall = max(0.0, mow_area_target - area_in_cycle)
+                success = cycle_shortfall <= 1e-9
+                cycle_debt_before = cumulative_shortfall_m2
+                cumulative_shortfall_m2 += cycle_shortfall
                 cycles.append({
                     'start_idx': cycle_start_idx,
                     'end_idx': i - 1,
                     'area_cut': round(area_in_cycle, 2),
-                    'target': round(cycle_target, 2),
+                    'target': round(mow_area_target, 2),
                     'base_target': mow_area_target,
                     'debt_before': round(cycle_debt_before, 2),
-                    'debt_after': round(shortfall, 2),
+                    'debt_after': round(cumulative_shortfall_m2, 2),
+                    'shortfall': round(cycle_shortfall, 2),
                     'success': bool(success),
                     'incomplete': False
                 })
-                print(f"Cycle {len(cycles)}: {area_in_cycle:.1f} / {cycle_target:.1f} m² "
-                      f"(base {mow_area_target} + debt {cycle_debt_before:.1f}) "
-                      f"{'✓ OK' if success else '✗ FAILED'} — new debt: {shortfall:.1f} m²")
+                print(f"Cycle {len(cycles)}: {area_in_cycle:.1f} / {mow_area_target:.1f} m² "
+                      f"{'✓ OK' if success else '✗ FAILED'} — cycle shortfall: {cycle_shortfall:.1f} m², "
+                      f"cumulative missed: {cumulative_shortfall_m2:.1f} m²")
                 cycle_start_idx = i
                 area_in_cycle = 0.0
-                outstanding_debt = shortfall
-                cycle_debt_before = outstanding_debt
-                cycle_target = mow_area_target + outstanding_debt
             
             cycle_boundary_arr.append(1 if i == cycle_start_idx else 0)
-            debt_arr.append(round(cycle_debt_before, 2))
+            debt_arr.append(round(cumulative_shortfall_m2, 2))
             
             # --- Sub-hour simulation ---
             # Rather than treating the whole hour as one atomic block (which lets
@@ -2214,23 +2210,29 @@ def simulate_mower():
             })
         
         # Final (possibly partial) cycle
-        final_shortfall = max(0.0, cycle_target - area_in_cycle)
+        final_shortfall = max(0.0, mow_area_target - area_in_cycle)
         final_success = final_shortfall <= 1e-9
+        final_debt_before = cumulative_shortfall_m2
+        cumulative_shortfall_m2 += final_shortfall
         cycles.append({
             'start_idx': cycle_start_idx,
             'end_idx': n - 1,
             'area_cut': round(area_in_cycle, 2),
-            'target': round(cycle_target, 2),
+            'target': round(mow_area_target, 2),
             'base_target': mow_area_target,
-            'debt_before': round(cycle_debt_before, 2),
-            'debt_after': round(final_shortfall, 2),
+            'debt_before': round(final_debt_before, 2),
+            'debt_after': round(cumulative_shortfall_m2, 2),
+            'shortfall': round(final_shortfall, 2),
             'success': bool(final_success),
             'incomplete': (n - cycle_start_idx) < cycle_length_hours
         })
-        print(f"Cycle {len(cycles)}: {area_in_cycle:.1f} / {cycle_target:.1f} m² "
-              f"(base {mow_area_target} + debt {cycle_debt_before:.1f}) "
+        print(f"Cycle {len(cycles)}: {area_in_cycle:.1f} / {mow_area_target:.1f} m² "
               f"{'✓ OK' if final_success else '✗ FAILED'}"
-              f"{' (incomplete period)' if cycles[-1]['incomplete'] else ''}")
+              f"{' (incomplete period)' if cycles[-1]['incomplete'] else ''} — "
+              f"cycle shortfall: {final_shortfall:.1f} m², "
+              f"cumulative missed: {cumulative_shortfall_m2:.1f} m²")
+        if debt_arr:
+            debt_arr[-1] = round(cumulative_shortfall_m2, 2)
         
         total_cycles = len(cycles)
         failed_cycles = sum(1 for c in cycles if not c['success'])
@@ -2239,6 +2241,7 @@ def simulate_mower():
         print(f"Total cycles:        {total_cycles}")
         print(f"Successful:          {total_cycles - failed_cycles}")
         print(f"Failed:              {failed_cycles}")
+        print(f"Total area missed:   {cumulative_shortfall_m2:.2f} m²")
         print("="*60 + "\n")
         
         return {
@@ -2254,7 +2257,8 @@ def simulate_mower():
             'stats': {
                 'total_cycles': total_cycles,
                 'failed_cycles': failed_cycles,
-                'success_cycles': total_cycles - failed_cycles
+                'success_cycles': total_cycles - failed_cycles,
+                'cumulative_shortfall_m2': round(cumulative_shortfall_m2, 2)
             }
         }
     
